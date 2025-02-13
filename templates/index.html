@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>rpiinky Display App</title>
+  <link href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700&display=swap" rel="stylesheet">
+  <style>
+    /* Global resets */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: 'Roboto', sans-serif;
+      background: #f4f6fa;
+      color: #333;
+      line-height: 1.6;
+      padding: 20px;
+      transition: background 0.3s, color 0.3s;
+    }
+    body.dark {
+      background: #333;
+      color: #eee;
+    }
+    header {
+      background: #007BFF;
+      color: #fff;
+      padding: 20px;
+      text-align: center;
+      border-radius: 8px;
+      margin-bottom: 20px;
+    }
+    header h1 {
+      font-size: 2.5em;
+      margin-bottom: 5px;
+    }
+    header p {
+      font-size: 1.2em;
+      opacity: 0.9;
+    }
+    .flash {
+      background: #ffbaba;
+      color: #d8000c;
+      border: 1px solid #d8000c;
+      padding: 10px;
+      border-radius: 4px;
+      margin-bottom: 20px;
+    }
+    .theme-toggle {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    .theme-toggle button {
+      background: #007BFF;
+      color: #fff;
+      padding: 8px 16px;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background 0.3s;
+    }
+    .theme-toggle button:hover {
+      background: #0056b3;
+    }
+    .current-image {
+      text-align: center;
+      margin-bottom: 30px;
+    }
+    .current-image img {
+      /* Scale the image down to a thumbnail preview */
+      max-width: 400px;
+      width: 100%;
+      height: auto;
+      border: 2px solid #007BFF;
+      border-radius: 8px;
+    }
+    .container {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 20px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+    @media (min-width: 768px) {
+      .container {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+    @media (min-width: 1024px) {
+      .container {
+        grid-template-columns: 1fr 1fr 1fr;
+      }
+    }
+    .card {
+      background: #fff;
+      border-radius: 8px;
+      padding: 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      transition: background 0.3s, color 0.3s;
+    }
+    body.dark .card {
+      background: #444;
+      color: #eee;
+    }
+    .card h2 {
+      font-size: 1.8em;
+      margin-bottom: 15px;
+      color: #007BFF;
+      border-bottom: 2px solid #007BFF;
+      padding-bottom: 5px;
+    }
+    .info ul, .metrics ul {
+      list-style: none;
+    }
+    .info li, .metrics li {
+      margin-bottom: 10px;
+      font-size: 1.1em;
+    }
+    form {
+      margin-bottom: 15px;
+    }
+    label {
+      display: block;
+      margin-bottom: 8px;
+      font-weight: 500;
+    }
+    input[type="text"],
+    input[type="file"] {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      font-size: 1em;
+      margin-bottom: 10px;
+    }
+    .btn {
+      display: inline-block;
+      background: #007BFF;
+      color: #fff;
+      padding: 10px 20px;
+      border: none;
+      border-radius: 4px;
+      text-decoration: none;
+      font-size: 1em;
+      cursor: pointer;
+      transition: background 0.3s ease;
+    }
+    .btn:hover {
+      background: #0056b3;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>rpiinky Display App</h1>
+    <p>Your remote control for the Inky display</p>
+  </header>
+  
+  <div class="theme-toggle">
+    <button onclick="toggleTheme()">Toggle Dark/Light Theme</button>
+  </div>
+  
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}
+      <div class="flash">
+        <ul>
+          {% for message in messages %}
+            <li>{{ message }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+  {% endwith %}
+  
+  <div class="current-image">
+    <h2>Current Display Image</h2>
+    <img src="{{ url_for('static', filename='images/current_image.png') }}?t={{ current_image_ts }}" alt="Current Display Image">
+  </div>
+  
+  <div class="container">
+    <!-- Display Information Card -->
+    <div class="card info">
+      <h2>Display Information</h2>
+      <ul>
+        <li><strong>Model:</strong> {{ info.model }}</li>
+        <li><strong>Resolution:</strong> {{ info.resolution[0] }} x {{ info.resolution[1] }}</li>
+        <li><strong>Rotation:</strong> {{ info.rotation }}</li>
+        <li><strong>Colour:</strong> {{ info.colour }}</li>
+      </ul>
+    </div>
+    <!-- System Metrics Card -->
+    <div class="card metrics">
+      <h2>System Metrics</h2>
+      <ul id="metrics-list">
+        <li><strong>CPU Usage:</strong> {{ metrics.cpu }}%</li>
+        <li><strong>Memory Usage:</strong> {{ metrics.memory }}%</li>
+        <li><strong>Disk Usage:</strong> {{ metrics.disk }}%</li>
+      </ul>
+    </div>
+    <!-- Send an Image Card -->
+    <div class="card">
+      <h2>Send an Image</h2>
+      <form action="{{ url_for('send_image') }}" method="POST" enctype="multipart/form-data">
+        <label for="file">Select Image:</label>
+        <input type="file" name="file" id="file" required>
+        <input type="submit" value="Send Image" class="btn">
+      </form>
+    </div>
+    <!-- Administration Card -->
+    <div class="card">
+      <h2>Administration</h2>
+      <form action="{{ url_for('set_orientation') }}" method="POST">
+        <label for="orientation">Set Orientation (horizontal/vertical):</label>
+        <input type="text" name="orientation" id="orientation" required>
+        <input type="submit" value="Set Orientation" class="btn">
+      </form>
+      <form action="{{ url_for('system_update') }}" method="POST">
+        <input type="submit" value="Update & Reboot System" class="btn">
+      </form>
+      <form action="{{ url_for('backup') }}" method="POST">
+        <input type="submit" value="Create Disk Backup" class="btn">
+      </form>
+      <form action="{{ url_for('update') }}" method="POST">
+        <input type="submit" value="Update App & Reboot" class="btn">
+      </form>
+    </div>
+  </div>
+  
+  <script>
+    // Theme toggle using localStorage
+    function toggleTheme() {
+      let currentTheme = localStorage.getItem("theme") || "light";
+      let newTheme = currentTheme === "light" ? "dark" : "light";
+      document.body.className = newTheme;
+      localStorage.setItem("theme", newTheme);
+    }
+    // Apply saved theme on page load
+    window.onload = function() {
+      let savedTheme = localStorage.getItem("theme") || "light";
+      document.body.className = savedTheme;
+    };
+
+    // Server-Sent Events to update system metrics in real time
+    if (!!window.EventSource) {
+      var source = new EventSource("{{ url_for('stream') }}");
+      source.onmessage = function(event) {
+        let metrics = JSON.parse(event.data);
+        document.getElementById("metrics-list").innerHTML = `
+          <li><strong>CPU Usage:</strong> ${metrics.cpu}%</li>
+          <li><strong>Memory Usage:</strong> ${metrics.memory}%</li>
+          <li><strong>Disk Usage:</strong> ${metrics.disk}%</li>
+        `;
+      };
+    } else {
+      console.log("Your browser does not support Server-Sent Events.");
+    }
+  </script>
+</body>
+</html>

@@ -32,6 +32,13 @@ use url::Url;
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const IO_LIMIT: Duration = Duration::from_secs(20);
 
+pub(super) fn configured_url() -> Result<Url> {
+    base_url(
+        &setting("INKY_HUB_URL", ""),
+        setting("INKY_INSECURE_LAN", "0") == "1",
+    )
+}
+
 fn base_url(value: &str, insecure: bool) -> Result<Url> {
     let url = Url::parse(value)?;
     let local = url
@@ -332,10 +339,7 @@ pub async fn failed_probe(store: &Store) {
     if store.path("paired").exists() {
         return;
     }
-    let Ok(base) = base_url(
-        &setting("INKY_HUB_URL", ""),
-        setting("INKY_INSECURE_LAN", "0") == "1",
-    ) else {
+    let Ok(base) = configured_url() else {
         return;
     };
     let Ok(token) = env::var("INKY_PAIRING_TOKEN") else {
@@ -446,10 +450,7 @@ async fn session(agent: &Agent, base: &Url, key: &str) -> Result<()> {
 }
 
 pub async fn run(agent: Arc<Agent>) {
-    let Ok(base) = base_url(
-        &setting("INKY_HUB_URL", ""),
-        setting("INKY_INSECURE_LAN", "0") == "1",
-    ) else {
+    let Ok(base) = configured_url() else {
         eprintln!("No valid hub configured. Local dashboard remains read-only.");
         return;
     };

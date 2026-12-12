@@ -126,3 +126,15 @@ def test_update_verifies_packages_before_reboot(node, monkeypatch):
         ["git", "pull", "--ff-only"],
         [sys.executable, str(Path(node.__file__).parent / "sync_dependencies.py")],
     ]
+
+
+def test_managed_dashboard_retains_status_and_preview_but_no_local_controls(node, monkeypatch):
+    monkeypatch.setitem(node.app.config, "MANAGED", True)
+    monkeypatch.setattr(node.hub, "hub_url", "https://hub.local")
+    client = node.app.test_client()
+    page = client.get("/").get_data(as_text=True)
+    assert "Open InkyDocker" in page and "https://hub.local" in page
+    assert "Administration" not in page
+    assert "preview_time" in client.get("/api/v1/info").json
+    for path in ("/update", "/system_update", "/backup", "/send_image", "/api/v1/display/image"):
+        assert client.post(path).status_code == 403

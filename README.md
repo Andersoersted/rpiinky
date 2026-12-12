@@ -54,6 +54,6 @@ Run `python -m pytest -q` with the application dependencies and pytest installed
 
 ## Managed displays
 
-For a new display, follow the [InkyDocker setup guide](https://github.com/Andersoersted/inkydocker/blob/main/docs/PI_SETUP.md). A managed Pi contacts the hub every 15 seconds. The local admin interface listens on loopback only. No inbound port or SSH access is needed after setup. The previous manual setup remains available for standalone displays.
+For a new display, follow the [InkyDocker setup guide](https://github.com/Andersoersted/inkydocker/blob/main/docs/PI_SETUP.md). A managed Pi contacts the hub every 15 seconds. The local web interface on port 80 shows the current photo, connection, display and system status. Anyone on the LAN can view it. Managed displays reject local control requests and take changes from InkyDocker. No port forwarding or SSH access is needed after setup. The previous manual setup remains available for standalone displays.
 
 The hub offers a tested revision on the chosen schedule. The Pi verifies it belongs to the official main branch, prepares dependencies in a separate environment, then restarts the service. If the new revision fails its health check, it restores the prior checkout and environment. The existing screen stays visible. See `journalctl -u rpiinky -u rpiinky-upgrade` for diagnosis.

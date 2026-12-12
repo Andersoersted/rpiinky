@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import secrets
+import subprocess
 import http.client
 import json
 import logging
@@ -16,6 +17,9 @@ from urllib.parse import urlsplit
 CONFIG = Path("/etc/inky-node/config.env")
 BOOT = (Path("/boot/firmware/inky-node.env"), Path("/boot/inky-node.env"))
 log = logging.getLogger(__name__)
+last_contact = 0
+hub_url = ""
+orientation = "landscape"
 
 
 def read_config():
@@ -121,10 +125,17 @@ def check_in(config, info, show):
             tmp.write(content)
         Path(tmp.name).replace(CONFIG)
         config["INKY_PAIRING_TOKEN"] = key
+    global last_contact
+    last_contact = time.time()
+    if reply.get("orientation") in ("portrait", "landscape"):
+        global orientation
+        orientation = reply["orientation"]
     frame = reply.get("frame")
     if frame and frame["id"] != last:
         show(base64.b64decode(frame["jpeg"], validate=True))
         frame_file.write_text(frame["id"])
+    elif reply.get("reboot") and config["INKY_HUB_URL"].startswith("https://"):
+        subprocess.run(["systemctl", "reboot"], check=True)
     elif reply.get("update"):
         pi_update.FAILURE.unlink(missing_ok=True)
         pi_update.request_update(reply["update"])
@@ -148,6 +159,8 @@ def start_registration(get_info, show):
     if not config.get("INKY_HUB_URL") or not config.get("INKY_PAIRING_TOKEN"):
         return
 
+    global hub_url
+    hub_url = config["INKY_HUB_URL"]
     managed = config["INKY_PAIRING_TOKEN"].startswith(("pair_", "dev_"))
 
     def heartbeat():

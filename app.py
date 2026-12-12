@@ -29,6 +29,7 @@ from flask import Flask, render_template, request, redirect, url_for, jsonify, f
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from pillow_heif import register_heif_opener
 
+import hub
 import pi_update
 
 REVISION = pi_update.revision() if __name__ == "__main__" else ""
@@ -290,11 +291,20 @@ except Exception:
     raise
 
 app = Flask(__name__)
+app.config['MANAGED'] = False
 app.secret_key = os.environ.get("SECRET_KEY") or os.urandom(32)
+
+@app.before_request
+def managed_is_read_only():
+    if app.config["MANAGED"] and request.method not in ("GET", "HEAD", "OPTIONS"):
+        return jsonify(error="Use InkyDocker to control this display"), 403
+
 
 @app.route('/')
 def index():
     info = display_manager.get_info()
+    if app.config["MANAGED"]:
+        return render_template("managed.html", info=info, hub_url=hub.hub_url)
     metrics = get_system_metrics()
     # Pass a timestamp for cache-busting the current image preview
     return render_template('index.html', info=info, metrics=metrics, current_image_ts=time.time())
@@ -340,7 +350,12 @@ def preview():
 @app.get("/api/v1/info")
 @app.route('/display_info', methods=['GET'])
 def display_info():
-    return jsonify(display_manager.get_info())
+    info = display_manager.get_info()
+    if app.config["MANAGED"]:
+        path = Path(device_config.current_image_file)
+        info.update(orientation=hub.orientation, last_contact=hub.last_contact,
+                    preview_time=path.stat().st_mtime if path.exists() else 0)
+    return jsonify(info)
 
 
 @app.post("/api/v1/display/orientation")
@@ -423,6 +438,8 @@ if __name__ == '__main__':
         with Image.open(BytesIO(data)) as frame:
             display_manager.display_image(frame.convert("RGB"), prepared=True)
 
-    managed = start_registration(display_manager.get_info, show_hub_frame)
-    # Managed displays pull from the hub. Keep legacy local administration off the LAN.
-    app.run(host="127.0.0.1" if managed else "0.0.0.0", port=80, debug=False)
+    def managed_info():
+        return {**display_manager.get_info(), "metrics": get_system_metrics()}
+
+    app.config["MANAGED"] = bool(start_registration(managed_info, show_hub_frame))
+    app.run(host="0.0.0.0", port=80, debug=False)

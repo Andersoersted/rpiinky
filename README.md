@@ -51,3 +51,9 @@ Pillow 13 changed the palette conversion used by older Inky controllers. Those p
 ## Tests
 
 Run `python -m pytest -q` with the application dependencies and pytest installed. The tests use the published Inky driver with simulated board identities and hardware I/O. A physical panel is required to verify refresh timing and colour appearance.
+
+## Managed displays
+
+For a new display, follow the [InkyDocker setup guide](https://github.com/Andersoersted/inkydocker/blob/main/docs/PI_SETUP.md). A managed Pi contacts the hub every 15 seconds. The local admin interface listens on loopback only. No inbound port or SSH access is needed after setup. The previous manual setup remains available for standalone displays.
+
+The hub offers a tested revision on the chosen schedule. The Pi verifies it belongs to the official main branch, prepares dependencies in a separate environment, then restarts the service. If the new revision fails its health check, it restores the prior checkout and environment. The existing screen stays visible. See `journalctl -u rpiinky -u rpiinky-upgrade` for diagnosis.

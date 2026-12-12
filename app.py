@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+from io import BytesIO
 import time
 import json
 import logging
@@ -28,6 +29,9 @@ from flask import Flask, render_template, request, redirect, url_for, jsonify, f
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from pillow_heif import register_heif_opener
 
+import pi_update
+
+REVISION = pi_update.revision() if __name__ == "__main__" else ""
 register_heif_opener()
 
 # -----------------------------------------------------------------------------
@@ -160,6 +164,14 @@ class Config:
 # Display initialization and management
 # -----------------------------------------------------------------------------
 
+def os_release():
+    from platform import freedesktop_os_release
+    try:
+        return freedesktop_os_release().get("PRETTY_NAME", "")
+    except OSError:
+        return ""
+
+
 def init_display():
     from inky import InkyE673, InkyEL133UF1, InkyPHAT, Inky_Impressions_7
     from inky.auto import auto
@@ -244,6 +256,8 @@ class DisplayManager:
             "hostname": socket.gethostname(),
             "version": f"rpiinky (Inky {driver_version})",
             "inky_version": driver_version,
+            "revision": REVISION,
+            "os": os_release(),
             "model": (eeprom.get_variant() if eeprom else None) or display.__class__.__module__,
             "resolution": self.device_config.get_resolution(),
             "rotation": getattr(display, "rotation", 0),
@@ -265,7 +279,15 @@ logger = logging.getLogger(__name__)
 
 device_config = Config()
 device_config.update_value("orientation", "horizontal")
-display_manager = DisplayManager(device_config)
+if __name__ == "__main__":
+    from hub import report_startup
+    report_startup("detecting")
+try:
+    display_manager = DisplayManager(device_config)
+except Exception:
+    if __name__ == "__main__":
+        report_startup("display_error")
+    raise
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY") or os.urandom(32)
@@ -389,8 +411,18 @@ if __name__ == '__main__':
     first_boot_flag = os.path.join(os.getcwd(), ".first_boot")
     if not os.path.exists(first_boot_flag):
         logger.info("First boot detected. Displaying startup image.")
-        show_startup_image()
+        report_startup("first_image")
+        try:
+            show_startup_image()
+        except Exception:
+            report_startup("display_error")
+            raise
         with open(first_boot_flag, "w") as f:
             f.write("booted")
-    start_registration(display_manager.get_info)
-    app.run(host='0.0.0.0', port=80, debug=False)
+    def show_hub_frame(data):
+        with Image.open(BytesIO(data)) as frame:
+            display_manager.display_image(frame.convert("RGB"), prepared=True)
+
+    managed = start_registration(display_manager.get_info, show_hub_frame)
+    # Managed displays pull from the hub. Keep legacy local administration off the LAN.
+    app.run(host="127.0.0.1" if managed else "0.0.0.0", port=80, debug=False)

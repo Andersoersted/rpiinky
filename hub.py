@@ -1,6 +1,8 @@
 """Optional InkyDocker registration. A standalone Pi never contacts a hub."""
 
+import base64
 import hashlib
+import secrets
 import http.client
 import json
 import logging
@@ -67,7 +69,77 @@ def announce(config, info):
         conn.close()
 
 
-def start_registration(get_info):
+def _key():
+    """Create the permanent credential locally before exchanging the one-use key."""
+    file = CONFIG.parent / "device.key"
+    if not file.exists():
+        with tempfile.NamedTemporaryFile(dir=file.parent, delete=False, mode="w") as tmp:
+            tmp.write("dev_" + secrets.token_urlsafe(32))
+        Path(tmp.name).replace(file)
+    return file.read_text().strip()
+
+
+def _exchange(config, token, body):
+    url = urlsplit(config["INKY_HUB_URL"])
+    if url.scheme not in ("http", "https") or not url.hostname or url.username or url.query or url.fragment:
+        raise ValueError("Invalid hub URL")
+    client = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    conn = client(url.hostname, url.port, timeout=15)
+    try:
+        conn.connect()
+        address = conn.sock.getsockname()[0]
+        conn.request("POST", url.path.rstrip("/") + "/api/v1/pi/check-in",
+                     body=json.dumps({**body, "address": address}).encode(),
+                     headers={"Content-Type": "application/json", "X-Inky-Key": token})
+        result = conn.getresponse()
+        return result.status, json.loads(result.read(12_000_000)) if result.status == 200 else {}
+    finally:
+        conn.close()
+
+
+def check_in(config, info, show):
+    import pi_update
+
+    token = config["INKY_PAIRING_TOKEN"]
+    frame_file = pi_update.APP / ".last-frame"
+    last = frame_file.read_text().strip() if frame_file.exists() else ""
+    payload = {**info, "phase": "ready", "shown": last}
+    key = _key()
+    if token.startswith("pair_"):
+        payload["device_hash"] = hashlib.sha256(key.encode()).hexdigest()
+    if pi_update.FAILURE.exists():
+        payload["failed_revision"] = pi_update.FAILURE.read_text().strip()
+    status, reply = _exchange(config, token, payload)
+    # A connection loss after a successful exchange must not strand the Pi.
+    if status == 401 and token.startswith("pair_"):
+        status, reply = _exchange(config, key, payload)
+    if status != 200:
+        raise ValueError(f"Hub returned HTTP {status}")
+    if token.startswith("pair_"):
+        content = CONFIG.read_text().replace(f"INKY_PAIRING_TOKEN={token}", f"INKY_PAIRING_TOKEN={key}")
+        with tempfile.NamedTemporaryFile(dir=CONFIG.parent, delete=False, mode="w") as tmp:
+            tmp.write(content)
+        Path(tmp.name).replace(CONFIG)
+        config["INKY_PAIRING_TOKEN"] = key
+    frame = reply.get("frame")
+    if frame and frame["id"] != last:
+        show(base64.b64decode(frame["jpeg"], validate=True))
+        frame_file.write_text(frame["id"])
+    elif reply.get("update"):
+        pi_update.FAILURE.unlink(missing_ok=True)
+        pi_update.request_update(reply["update"])
+
+
+def report_startup(phase):
+    try:
+        config = read_config()
+        if config.get("INKY_PAIRING_TOKEN", "").startswith("pair_"):
+            _exchange(config, config["INKY_PAIRING_TOKEN"], {"phase": phase})
+    except (ValueError, OSError, http.client.HTTPException):
+        log.warning("Cannot send setup progress")
+
+
+def start_registration(get_info, show):
     try:
         config = read_config()
     except (OSError, UnicodeError):
@@ -76,14 +148,21 @@ def start_registration(get_info):
     if not config.get("INKY_HUB_URL") or not config.get("INKY_PAIRING_TOKEN"):
         return
 
+    managed = config["INKY_PAIRING_TOKEN"].startswith(("pair_", "dev_"))
+
     def heartbeat():
         while True:
             try:
-                status = announce(config, get_info())
+                if managed:
+                    check_in(config, get_info(), show)
+                    status = 200
+                else:
+                    status = announce(config, get_info())
                 if status not in (200, 201, 202):
                     log.warning("InkyDocker registration returned HTTP %s", status)
-            except (OSError, ValueError, http.client.HTTPException) as exc:
+            except Exception as exc:
                 log.warning("InkyDocker registration failed (%s)", type(exc).__name__)
-            time.sleep(300)
+            time.sleep(15 if managed else 300)
 
     Thread(target=heartbeat, daemon=True, name="inky-hub").start()
+    return managed

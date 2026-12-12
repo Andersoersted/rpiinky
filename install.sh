@@ -28,6 +28,16 @@ apt-get install -y \
     git curl \
     build-essential
 
+# Managed nodes take Debian security patches without a distribution upgrade or forced reboot.
+if [ "${INKY_MANAGED:-0}" = 1 ]; then
+    apt-get install -y unattended-upgrades
+    cat > /etc/apt/apt.conf.d/20inky-security <<'APT'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT
+    systemctl enable --now apt-daily.timer apt-daily-upgrade.timer
+fi
+
 # Enable I2C and SPI interfaces
 echo "Enabling I2C interface..."
 raspi-config nonint do_i2c 0

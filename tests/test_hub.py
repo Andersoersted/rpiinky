@@ -37,3 +37,39 @@ def test_announce_uses_the_pi_interface_and_only_sends_token_to_configured_origi
     assert body["friendly_name"] == "Kitchen" and not body["auto_adopt"]
     assert body["inky_version"] == "2.7.1"
     conn.close.assert_called_once()
+
+
+def test_one_time_exchange_and_reconnection_does_not_repeat_frames(tmp_path, monkeypatch):
+    import base64
+    import hashlib
+    import pi_update
+
+    path = tmp_path / "config.env"
+    path.write_text("INKY_PAIRING_TOKEN=pair_once\n")
+    monkeypatch.setattr(hub, "CONFIG", path)
+    monkeypatch.setattr(hub, "BOOT", [])
+    monkeypatch.setattr(pi_update, "APP", tmp_path)
+    monkeypatch.setattr(pi_update, "FAILURE", tmp_path / "failure")
+    frame = {"frame": {"id": "frame1", "jpeg": base64.b64encode(b"photo").decode()}}
+    exchange = Mock(side_effect=[(401, {}), (200, frame), (200, frame)])
+    monkeypatch.setattr(hub, "_exchange", exchange)
+    show = Mock()
+    hub.check_in(hub.read_config(), {}, show)
+    stored = hub.read_config()["INKY_PAIRING_TOKEN"]
+    assert stored.startswith("dev_") and path.stat().st_mode & 0o777 == 0o600
+    assert exchange.call_args_list[0].args[2]["device_hash"] == hashlib.sha256(stored.encode()).hexdigest()
+    assert exchange.call_args_list[1].args[1] == stored
+    hub.check_in(hub.read_config(), {}, show)
+    assert exchange.call_args.args[2]["shown"] == "frame1"
+    show.assert_called_once_with(b"photo")
+
+
+def test_failed_show_is_retried_and_never_acknowledged(tmp_path, monkeypatch):
+    import pi_update
+    import pytest
+    monkeypatch.setattr(pi_update, "APP", tmp_path)
+    monkeypatch.setattr(hub, "_key", lambda: "dev_1")
+    monkeypatch.setattr(hub, "_exchange", Mock(return_value=(200, {"frame": {"id": "x", "jpeg": "eA=="}})))
+    with pytest.raises(RuntimeError):
+        hub.check_in({"INKY_PAIRING_TOKEN": "dev_1"}, {}, Mock(side_effect=RuntimeError()))
+    assert not (tmp_path / ".last-frame").exists()

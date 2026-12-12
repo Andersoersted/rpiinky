@@ -19,6 +19,12 @@ sudo systemctl restart rpiinky
 
 ## New installation
 
+For a hub-managed Pi, open **Displays → New Pi Setup** in InkyDocker. The [installer](https://github.com/Andersoersted/inky-node) checks out the tested Pi revision and verifies the driver. It installs the required packages without a full distribution upgrade and handles the reboot after configuration.
+
+If configured, the Pi registers on startup and every five minutes. It imports `inky-node.env` from the boot partition once, stores it at `/etc/inky-node/config.env` with mode 600, and removes the boot copy. Use a hub URL that accepts the pairing token and can reach the Pi on port 80. If a separate web login blocks registration, add the Pi by its LAN address. Keep setup files private.
+
+### Standalone install
+
 Use 64-bit Raspberry Pi OS Bookworm or newer with Python 3.11 or newer. The installer upgrades OS packages, enables SPI and I²C, configures the service in `/opt/rpiinky` and reboots the Pi.
 
 ```bash

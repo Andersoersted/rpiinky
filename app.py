@@ -384,10 +384,13 @@ def show_startup_image():
     display_manager.display_image(startup_img)
 
 if __name__ == '__main__':
+    from hub import start_registration
+
     first_boot_flag = os.path.join(os.getcwd(), ".first_boot")
     if not os.path.exists(first_boot_flag):
         logger.info("First boot detected. Displaying startup image.")
         show_startup_image()
         with open(first_boot_flag, "w") as f:
             f.write("booted")
+    start_registration(display_manager.get_info)
     app.run(host='0.0.0.0', port=80, debug=False)

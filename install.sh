@@ -14,11 +14,14 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 cd "$(dirname "$0")"
-echo "Performing full system update and upgrade..."
-apt update && apt upgrade -y
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+if [ "${INKY_PROVISION:-0}" != 1 ]; then
+    apt-get upgrade -y
+fi
 
 echo "Installing required system packages..."
-apt install -y \
+apt-get install -y \
     python3 python3-dev python3-pip python3-venv \
     libjpeg-dev zlib1g-dev \
     fonts-dejavu \
@@ -100,5 +103,7 @@ else
     echo "SPI overlay configuration already present in $CONFIG_FILE."
 fi
 
-echo "Installation complete. Rebooting now"
-reboot
+echo "Installation complete."
+if [ "${INKY_PROVISION:-0}" != 1 ]; then
+    reboot
+fi

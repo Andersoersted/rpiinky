@@ -5,9 +5,30 @@ import json
 import logging
 import socket
 import subprocess
+import sys
+from importlib.metadata import version
+from pathlib import Path
+from threading import Lock
+
+
+APP_DIR = Path(__file__).resolve().parent
+
+# The original updater pulled code and immediately rebooted. Upgrade those
+# installations before importing native modules into the service process.
+if __name__ == "__main__" and Path(sys.prefix) == APP_DIR / "venv":
+    from sync_dependencies import sync_dependencies
+
+    try:
+        sync_dependencies()
+    except subprocess.CalledProcessError:
+        logging.exception("Dependency update failed. Trying the existing installation.")
+
 import psutil
 from flask import Flask, render_template, request, redirect, url_for, jsonify, flash, send_file, Response
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+from pillow_heif import register_heif_opener
+
+register_heif_opener()
 
 # -----------------------------------------------------------------------------
 # Utility functions
@@ -15,13 +36,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 def change_orientation(image, orientation):
     """Rotate the image based on the orientation setting."""
-    if orientation == 'horizontal':
-        return image.rotate(0, expand=1)
-    elif orientation == 'vertical':
+    if orientation == 'vertical':
         return image.rotate(90, expand=1)
     return image
 
-def resize_image(image, desired_size, image_settings=[]):
+def resize_image(image, desired_size, image_settings=()):
     """
     Crop and resize the image to the desired resolution.
     
@@ -31,24 +50,26 @@ def resize_image(image, desired_size, image_settings=[]):
     """
     img_width, img_height = image.size
     desired_width, desired_height = map(int, desired_size)
+    if image.size == (desired_width, desired_height):
+        return image
     img_ratio = img_width / img_height
     desired_ratio = desired_width / desired_height
     keep_width = "keep-width" in image_settings
     x_offset, y_offset = 0, 0
 
     if img_ratio > desired_ratio:
-        new_width = int(img_height * desired_ratio)
+        new_width = max(1, int(img_height * desired_ratio))
         if not keep_width:
             x_offset = (img_width - new_width) // 2
         new_height = img_height
     else:
-        new_height = int(img_width / desired_ratio)
+        new_height = max(1, int(img_width / desired_ratio))
         if not keep_width:
             y_offset = (img_height - new_height) // 2
         new_width = img_width
 
     cropped_image = image.crop((x_offset, y_offset, x_offset + new_width, y_offset + new_height))
-    return cropped_image.resize((desired_width, desired_height), Image.LANCZOS)
+    return cropped_image.resize((desired_width, desired_height), Image.Resampling.LANCZOS)
 
 def generate_startup_image(width, height):
     """
@@ -140,51 +161,95 @@ class Config:
 # -----------------------------------------------------------------------------
 
 def init_display():
-    logger.info("Attempting to auto-detect the Inky display...")
-    try:
-        from inky.auto import auto
-        display = auto()
-        logger.info("Auto-detected display: %s", display.__class__.__name__)
-        return display
-    except RuntimeError as e:
-        logger.warning("Auto-detection failed: %s. Falling back to manual initialization.", e)
-        try:
-            from inky.impression import InkyImpression
-            display = InkyImpression("black")
-            logger.info("Manually initialized display using InkyImpression: %s", display.__class__.__name__)
-            return display
-        except ModuleNotFoundError as e2:
-            logger.warning("InkyImpression not found: %s. Falling back to InkyPHAT manual initialization.", e2)
-            from inky.phat import InkyPHAT
-            display = InkyPHAT("black")
-            logger.info("Manually initialized display using InkyPHAT: %s", display.__class__.__name__)
-            return display
+    from inky import InkyE673, InkyEL133UF1, InkyPHAT, Inky_Impressions_7
+    from inky.auto import auto
+    from inky.inky_e640 import Inky as InkyE640
+
+    # An unreadable EEPROM does not tell us which controller is attached.
+    # Only use a manual driver if explicitly configured by the operator.
+    model = os.environ.get("INKY_DISPLAY", "auto").strip().lower()
+    drivers = {
+        "auto": auto,
+        "impressions73": Inky_Impressions_7,
+        "spectra73": InkyE673,
+        "spectra13": InkyEL133UF1,
+        "spectra40": InkyE640,
+        "phat": lambda: InkyPHAT("black"),
+    }
+    if model not in drivers:
+        raise ValueError(f"Unknown INKY_DISPLAY. Choose from {', '.join(drivers)}")
+    logger.info("Starting Pimoroni Inky %s (INKY_DISPLAY=%s)", version("inky"), model)
+    return drivers[model]()
+
+
+def driver_image(display, image):
+    """Use Pillow's public quantizer for Inky 2.7.1's older panel drivers.
+
+    Their internal Image.im.convert call fails with Pillow 13. These panels
+    accept pre-indexed images. Spectra and four-colour drivers handle RGB.
+    """
+    from inky import Inky7Colour, Inky_Impressions_7, InkyWHAT_SSD1683
+    from inky.inky import Inky
+    from inky.inky_ssd1608 import Inky as InkySSD1608
+
+    palette = Image.new("P", (1, 1))
+    if isinstance(display, (Inky7Colour, Inky_Impressions_7)):
+        # Use the vendor's default saturation and colour order.
+        palette.putpalette(display._palette_blend(0.5) + [0, 0, 0] * 248)
+    elif isinstance(display, (Inky, InkySSD1608, InkyWHAT_SSD1683)):
+        accent = {"red": (255, 0, 0), "yellow": (255, 255, 0)}.get(display.colour, (0, 0, 0))
+        palette.putpalette([255, 255, 255, 0, 0, 0, *accent])
+    else:
+        return image
+    return image.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
+
 
 class DisplayManager:
     def __init__(self, device_config):
         self.device_config = device_config
         self.inky_display = init_display()
+        self._refresh_lock = Lock()
         if hasattr(self.inky_display, 'set_border'):
             self.inky_display.set_border(self.inky_display.BLACK)
         device_config.update_value("resolution", (int(self.inky_display.width), int(self.inky_display.height)))
-    
-    def display_image(self, image):
+
+    def display_image(self, image, *, prepared=False):
         if not image:
             raise ValueError("No image provided.")
-        image.save(self.device_config.current_image_file)
-        orientation = self.device_config.get_config("orientation")
-        if orientation:
-            image = change_orientation(image, orientation)
-        image = resize_image(image, self.device_config.get_resolution())
-        self.inky_display.set_image(image)
-        self.inky_display.show()
-    
+        size = self.device_config.get_resolution()
+        if prepared:
+            # InkyDocker already crops, scales and rotates for the framebuffer.
+            if image.size != size:
+                raise ValueError(f"Expected a prepared image of {size[0]}x{size[1]} pixels")
+        else:
+            image = ImageOps.exif_transpose(image)
+            image = change_orientation(image, self.device_config.get_config("orientation"))
+            image = resize_image(image, size)
+
+        with self._refresh_lock:
+            self.inky_display.set_image(driver_image(self.inky_display, image))
+            self.inky_display.show()
+            # Do not advertise a new preview if the panel timed out.
+            preview = Path(self.device_config.current_image_file)
+            temporary = preview.with_suffix(".tmp")
+            image.save(temporary, format="PNG")
+            temporary.replace(preview)
+
     def get_info(self):
+        display = self.inky_display
+        eeprom = getattr(display, "eeprom", None)
+        driver_version = version("inky")
         return {
-            "model": self.inky_display.__class__.__name__,
+            "api_version": 1,
+            "hostname": socket.gethostname(),
+            "version": f"rpiinky (Inky {driver_version})",
+            "inky_version": driver_version,
+            "model": (eeprom.get_variant() if eeprom else None) or display.__class__.__module__,
             "resolution": self.device_config.get_resolution(),
-            "rotation": self.inky_display.rotation,
-            "colour": self.inky_display.colour if hasattr(self.inky_display, "colour") else "N/A"
+            "rotation": getattr(display, "rotation", 0),
+            "orientation": "portrait" if self.device_config.get_config("orientation") == "vertical" else "landscape",
+            "colour": getattr(display, "colour", "N/A"),
+            "capabilities": ["preview"],
         }
 
 # -----------------------------------------------------------------------------
@@ -203,7 +268,7 @@ device_config.update_value("orientation", "horizontal")
 display_manager = DisplayManager(device_config)
 
 app = Flask(__name__)
-app.secret_key = "super-secret-key"  # Replace with a secure key for production
+app.secret_key = os.environ.get("SECRET_KEY") or os.urandom(32)
 
 @app.route('/')
 def index():
@@ -212,35 +277,59 @@ def index():
     # Pass a timestamp for cache-busting the current image preview
     return render_template('index.html', info=info, metrics=metrics, current_image_ts=time.time())
 
+def _show_upload(*, prepared):
+    file = request.files.get("file")
+    if not file or not file.filename:
+        raise ValueError("Select an image file")
+    with Image.open(file.stream) as image:
+        display_manager.display_image(image.convert("RGB"), prepared=prepared)
+
+
 @app.route('/send_image', methods=['POST'])
 def send_image():
-    if 'file' not in request.files:
-        flash("No file part")
-        return redirect(url_for('index'))
-    file = request.files['file']
-    if file.filename == '':
-        flash("No file selected")
-        return redirect(url_for('index'))
-    
-    upload_folder = 'uploads'
-    os.makedirs(upload_folder, exist_ok=True)
-    filepath = os.path.join(upload_folder, file.filename)
-    file.save(filepath)
-    
     try:
-        img = Image.open(filepath)
-        if img.mode not in ("RGB", "RGBA"):
-            img = img.convert("RGB")
-        display_manager.display_image(img)
+        _show_upload(prepared=False)
         flash("Image sent to display!")
-    except Exception as e:
-        flash("Error sending image: " + str(e))
-    
+    except Exception as exc:
+        flash(f"Error sending image: {exc}")
     return redirect(url_for('index'))
 
+
+@app.post("/api/v1/display/image")
+def show_prepared_image():
+    try:
+        _show_upload(prepared=True)
+    except (ValueError, Image.UnidentifiedImageError) as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        logger.exception("Inky refresh failed")
+        return jsonify(error="Inky refresh failed"), 502
+    return jsonify(status="ok", message="Image displayed")
+
+
+@app.get("/api/v1/preview")
+def preview():
+    path = device_config.current_image_file
+    if not os.path.isfile(path):
+        return jsonify(error="No image displayed yet"), 404
+    return send_file(path, mimetype="image/png")
+
+
+@app.get("/api/v1/info")
 @app.route('/display_info', methods=['GET'])
 def display_info():
     return jsonify(display_manager.get_info())
+
+
+@app.post("/api/v1/display/orientation")
+def set_display_orientation():
+    data = request.get_json(silent=True) or {}
+    orientation = data.get("orientation")
+    if orientation not in ("landscape", "portrait"):
+        return jsonify(error="Invalid orientation"), 400
+    device_config.update_value("orientation", "vertical" if orientation == "portrait" else "horizontal")
+    return jsonify(status="ok", orientation=orientation)
+
 
 @app.route('/set_orientation', methods=['POST'])
 def set_orientation():
@@ -270,7 +359,9 @@ def backup():
 @app.route('/update', methods=['POST'])
 def update():
     try:
-        subprocess.run("cd /opt/rpiinky && git pull && reboot", shell=True, check=True)
+        subprocess.run(["git", "pull", "--ff-only"], cwd=APP_DIR, check=True)
+        subprocess.run([sys.executable, str(APP_DIR / "sync_dependencies.py")], check=True)
+        subprocess.run(["reboot"], check=True)
         return "Update initiated. Rebooting...", 200
     except Exception as e:
         return str(e), 500
@@ -299,4 +390,4 @@ if __name__ == '__main__':
         show_startup_image()
         with open(first_boot_flag, "w") as f:
             f.write("booted")
-    app.run(host='0.0.0.0', port=80, debug=True)
+    app.run(host='0.0.0.0', port=80, debug=False)

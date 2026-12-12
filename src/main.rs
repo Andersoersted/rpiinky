@@ -134,6 +134,15 @@ async fn main() -> Result<()> {
         println!("rpiinky {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    // Both HTTPS and WSS need the same TLS provider before the first connection.
+    #[expect(
+        deprecated,
+        reason = "ring supports ARMv6 but lacks post-quantum algorithms"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    provider
+        .install_default()
+        .map_err(|_| anyhow::anyhow!("TLS provider already initialized"))?;
     let mode = match setting("INKY_MODE", "managed").as_str() {
         "managed" => Mode::Managed,
         "standalone" => {

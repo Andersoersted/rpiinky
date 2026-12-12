@@ -11,19 +11,22 @@ license = "GPL-3.0-only"
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "multipart", "query"] }
-base64 = "0.22"
+base64 = "0.23"
 bytes = "1"
 futures-util = { version = "0.3", features = ["sink"] }
-getrandom = "0.3"
+getrandom = "0.4"
 inky-protocol = { path = "protocol" }
 libc = "0.2"
-reqwest = {version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json"]}
+# Use the same ARMv6-compatible crypto provider for HTTPS pairing and WSS.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
-tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 url = "2"
 
 [dev-dependencies]

@@ -75,6 +75,22 @@ fn credentials(store: &Store, base: &Url) -> Result<String> {
     Ok(key)
 }
 
+fn pairing_client(deadline: Duration) -> Result<reqwest::Client> {
+    // Match the native trust store (including SSL_CERT_FILE) used by the WSS
+    // connection. Do not silently add a second, independent set of roots.
+    let roots = rustls_native_certs::load_native_certs()
+        .certs
+        .iter()
+        .map(|cert| reqwest::Certificate::from_der(cert.as_ref()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(reqwest::Client::builder()
+        .tls_certs_only(roots)
+        .no_proxy()
+        .timeout(deadline)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
+}
+
 async fn pair(agent: &Agent, base: &Url, key: &str) -> Result<()> {
     let confirmation = digest(key.as_bytes());
     if fs::read_to_string(agent.store.path("paired"))
@@ -108,11 +124,7 @@ async fn pair(agent: &Agent, base: &Url, key: &str) -> Result<()> {
     let mut payload = serde_json::to_value(info)?;
     payload["phase"] = json!("ready");
     payload["device_hash"] = json!(confirmation);
-    let response = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(IO_LIMIT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?
+    let response = pairing_client(IO_LIMIT)?
         .post(format!(
             "{}{PAIR_PATH}",
             base.as_str().trim_end_matches('/')
@@ -332,12 +344,7 @@ pub async fn failed_probe(store: &Store) {
     if !token.starts_with("pair_") || !valid_id(&token) {
         return;
     }
-    if let Ok(client) = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-    {
+    if let Ok(client) = pairing_client(Duration::from_secs(5)) {
         let _ = client
             .post(format!(
                 "{}{PAIR_PATH}",

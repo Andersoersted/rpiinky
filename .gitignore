@@ -13,3 +13,4 @@ welcome.txt
 .previous-venv
 .update-failed
 .last-frame
+/target/

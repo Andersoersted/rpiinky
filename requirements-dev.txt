@@ -1,0 +1,8 @@
+# Host tests simulate GPIO, SPI, I²C. Install the pure Python Inky wheel separately:
+# python -m pip install --no-deps inky==2.7.1
+aiohttp>=3.12,<4
+pytest>=8.4,<10
+Pillow>=9.1
+numpy
+smbus2
+httpx>=0.28,<1

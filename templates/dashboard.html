@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Inky display</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#f6f6f3;color:#242821;font:15px/1.5 system-ui,sans-serif}
+    main{max-width:980px;margin:auto;padding:clamp(16px,4vw,48px)}
+    header,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    h1{font-size:clamp(23px,4vw,34px);letter-spacing:-.04em;margin:0}h2{font-size:16px;margin:0 0 10px}
+    article{border-radius:18px;border:1px solid #deded7;background:white;padding:20px;margin-top:20px}
+    img{max-width:100%;max-height:58vh;object-fit:contain;display:block;margin:auto;border-radius:6px}
+    [hidden]{display:none}
+    section{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 16px}
+    .row{padding:7px 0;border-top:1px solid #f0f0eb}span,footer{font-size:13px;color:#666b61}b{font-weight:550;overflow-wrap:anywhere}
+    #connection{color:#985600;background:#fff2cf;padding:6px 12px;border-radius:16px}
+    #connection.ok{color:#096746;background:#dcf6e8}
+    footer{margin-top:22px}
+    button{border:0;background:#242821;color:white;padding:10px 16px;border-radius:10px;font:inherit;cursor:pointer}
+    button:disabled{opacity:.55}button.secondary{color:#242821;background:#eeefeb}
+    label{display:block;margin:12px 0}input{font:inherit;max-width:100%}input[type=password]{border:1px solid #bbb;padding:8px;border-radius:8px}
+    .actions{justify-content:flex-start;margin-top:16px}
+  </style>
+</head>
+<body><main>
+  <header><h1 id="hostname">Inky display</h1><b id="connection">Connecting…</b></header>
+  <article>
+    <h2>Last confirmed image</h2>
+    <img hidden id="preview" alt="Last image shown on the display">
+    <span id="waiting">Waiting for the first image…</span>
+  </article>
+  <!--LOCAL_CONTROLS-->
+  <section>
+    <article>
+      <h2>Display</h2>
+      <div class="row"><span>Model</span><b id="model"></b></div>
+      <div class="row"><span>Resolution</span><b id="resolution"></b></div>
+      <div class="row"><span>Pimoroni Inky</span><b id="inky_version"></b></div>
+      <div class="row"><span>Last refresh</span><b id="last">Pending</b></div>
+    </article>
+    <article>
+      <h2>Raspberry Pi</h2>
+      <div class="row"><span>Software</span><b id="revision"></b></div>
+      <div class="row"><span>CPU</span><b id="cpu">…</b></div>
+      <div class="row"><span>Memory</span><b id="memory">…</b></div>
+      <div class="row"><span>Storage</span><b id="disk">…</b></div>
+    </article>
+  </section>
+  <footer id="managed" hidden>Manage photos and schedules in InkyDocker.</footer>
+</main>
+<script>
+  const el = id => document.getElementById(id)
+  let current
+  async function refresh() {
+    if (document.hidden) return
+    try {
+      const info = await (await fetch('/api/v1/info', {cache:'no-store'})).json()
+      const online = !info.managed || info.status.connected
+      el('connection').className = online ? 'ok' : ''
+      el('connection').textContent = !info.managed ? 'Standalone' : online ? 'Connected to hub' : 'Waiting for hub'
+      el('managed').hidden = !info.managed
+      for (const key of ['hostname','model','inky_version']) el(key).textContent = info[key]
+      for (const key of ['cpu','memory','disk']) el(key).textContent = info.metrics[key] + '%'
+      el('revision').textContent = info.version + ' · ' + info.revision.slice(0,8)
+      el('resolution').textContent = info.resolution.join(' × ')
+      if (info.shown_at) el('last').textContent = new Date(info.shown_at * 1000).toLocaleString()
+      if (info.preview && info.preview !== current) {
+        const image = el('preview')
+        image.onload = () => {current = info.preview; image.hidden = false; el('waiting').hidden = true}
+        image.src = '/api/v1/preview?v=' + info.preview
+      }
+    } catch { el('connection').className = ''; el('connection').textContent = 'Reconnecting…' }
+  }
+  refresh()
+  document.addEventListener('visibilitychange', refresh)
+  setInterval(refresh, 15000)
+</script></body></html>

@@ -1,57 +1,33 @@
 # rpiinky
 
-This Raspberry Pi app drives Pimoroni Inky displays. The Pi runs [Pimoroni Inky 2.7.1](https://github.com/pimoroni/inky/releases/tag/v2.7.1) in its own Python environment. The [InkyDocker hub](https://github.com/Andersoersted/inkydocker) sends prepared images.
+The Pi runs a Rust agent and one supervised Python process for the Pimoroni Inky driver. The agent connects out to InkyDocker, serves a read-only status page on port 80, and saves the last confirmed JPEG and delivery receipt under `/var/lib/rpiinky`. The hub sends finished frames. A scheduled repeat with the same digest and display profile can finish without transferring the JPEG or refreshing the panel.
 
-## Update a standalone Pi
+## Fresh install
 
-On each Pi dashboard, select **Update App & Reboot**. The first update from the original installer applies the new dependencies during startup. Keep the Pi online for that step. Later updates install the versions in [requirements.txt](requirements.txt) and check the native imports before rebooting. Normal restarts can run offline.
+Attach the panel with power disconnected. Write Raspberry Pi OS Lite Bookworm or Trixie with Wi-Fi and SSH configured. Choose **32-bit** for the original Zero or Zero W. On a Zero 2 W either OS works. The installer uses `dpkg --print-architecture` to select the signed ARMv6-compatible armhf or ARM64 binary. No compilation runs on the Pi.
 
-Open **Display Information** and verify **Pimoroni Inky 2.7.1**, the detected model and resolution. The same version is available in the `inky_version` field at `/display_info` and `/api/v1/info`. Send a photo and confirm the physical refresh completes. Allow time for the panel to finish.
+Open **Displays → Add Display** in the hub. Use the guided SSH login or **Hub address and manual SSH option → Get setup command**. Give the Pi the hub's reachable HTTPS URL. After the restart, send a photo from the Library. The Pi keeps its current image through offline boots. Keep the local status page on a private network because it shows the photo.
 
-If an older installation is missing the Python headers for building SPI support, run these commands on the Pi.
+For standalone operation use the standalone command from the dashboard's authenticated `GET /api/v1/devices/setup-info` response, or supply `INKY_HUB_URL` and the trusted `INKY_INSTALLER_SHA256` from the hub release to `bash install.sh`. With no invitation, setup generates a key in `/etc/rpiinky/local-token`. Use that key in the local web page to send or clear an image. The standalone agent makes no hub connection.
 
-```bash
-sudo apt-get install -y python3-dev build-essential
-cd /opt/rpiinky
-sudo venv/bin/python sync_dependencies.py
-sudo systemctl restart rpiinky
+## Operation
+
+- Run `sudo journalctl -u inky-firstboot -u rpiinky -u rpiinky-maintenance -n 100 --no-pager` for diagnostics.
+- The systemd service runs as `rpiinky`. The root helper verifies signed releases, prepares a separate environment, switches the current symlink and checks the panel probe. A failed activation restores the previous release. State and previews stay separate.
+- To override detection, set `INKY_DISPLAY` in `/etc/rpiinky/agent.env` to one of `auto`, `impressions73`, `spectra73`, `spectra13`, `spectra40` or `phat`. Only choose an explicit controller if you know the model.
+- `INKY_WORKER_MODE=warm` is the default. `idle` stops the worker after `INKY_WORKER_IDLE_SECS` (default 60). `on-demand` exits after every operation. Apply changes with `sudo systemctl restart rpiinky` while the panel is idle. Power savings need a meter on real hardware.
+
+## Development
+
+Use Rust with Cargo and a Python virtual environment. From this checkout run
+
+```sh
+cargo build --locked
+cargo test --workspace --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
+python -m pip install -r requirements-dev.txt
+python -m pip install --no-deps inky==2.7.1
+python -m pytest -q
 ```
 
-## New installation
-
-For a hub-managed display, follow the [illustrated setup guide](https://github.com/Andersoersted/inkydocker/blob/main/docs/PI_SETUP.md). Use Raspberry Pi Imager to configure Wi-Fi and SSH, power on the Pi and choose **Displays → Add Display** in InkyDocker. The [installer](https://github.com/Andersoersted/inky-node) checks out the tested Pi revision and verifies the driver before reboot.
-
-### Standalone install
-
-Use 64-bit Raspberry Pi OS Bookworm or newer with Python 3.11 or newer. The installer upgrades OS packages, enables SPI and I²C, configures the service in `/opt/rpiinky` and reboots the Pi.
-
-```bash
-git clone https://github.com/Andersoersted/rpiinky.git
-cd rpiinky
-sudo bash install.sh
-```
-
-The dashboard listens on port 80. Keep the Pi on a trusted network because its administration routes have no login. Add the Pi by address in InkyDocker. For a known panel with an unreadable EEPROM, use `sudo systemctl edit rpiinky` and specify the controller explicitly. For example, for a 7.3-inch Spectra 6 use the following override.
-
-```ini
-[Service]
-Environment=INKY_DISPLAY=spectra73
-```
-
-Restart the service after changing the override. Options are `auto` (default), `impressions73` (seven-colour), `spectra73`, `spectra13`, `spectra40` and `phat` (black).
-
-## Image handling
-
-Dashboard uploads are oriented and cropped at source resolution before resizing. The hub's `/api/v1/display/image` endpoint expects a JPEG or PNG prepared at the panel's native resolution and rotation. It preserves those pixels and rejects mismatched dimensions. The preview updates only after a successful refresh.
-
-Pillow 13 changed the palette conversion used by older Inky controllers. Those panels receive pre-indexed images with the vendor's palette. Spectra 6 and four-colour controllers use the vendor's RGB path.
-
-## Tests
-
-Run `python -m pytest -q` with the application dependencies and pytest installed. The tests use the published Inky driver with simulated board identities and hardware I/O. A physical panel is required to verify refresh timing and colour appearance.
-
-## Managed displays
-
-For a new display, follow the [InkyDocker setup guide](https://github.com/Andersoersted/inkydocker/blob/main/docs/PI_SETUP.md). A managed Pi contacts the hub every 15 seconds. The local web interface on port 80 shows the current photo, connection, display and system status. Anyone on the LAN can view it. Managed displays reject local control requests and take changes from InkyDocker. No port forwarding or SSH access is needed after setup. The previous manual setup remains available for standalone displays.
-
-The hub offers a tested revision on the chosen schedule. The Pi verifies it belongs to the official main branch, prepares dependencies in a separate environment, then restarts the service. If the new revision fails its health check, it restores the prior checkout and environment. The existing screen stays visible. See `journalctl -u rpiinky -u rpiinky-upgrade` for diagnosis.
+With a disposable local hub on port 18501, AI tagging off and `INKY_ALLOW_HTTP=true`, run `python tests/measure_delivery.py --trace /tmp/inky.log target/debug/rpiinky`. This creates a temporary paired device and synthetic photo and simulates a panel failure. Use a fresh database. See the sibling InkyDocker project's `docs/NODE_PROTOCOL.md` and `build_pi_setup.py` for the protocol and signing workflow.

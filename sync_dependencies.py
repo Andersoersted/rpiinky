@@ -1,43 +1,25 @@
-"""Install the tested Pi dependencies in the application's virtual environment."""
-
-import hashlib
-from importlib.metadata import PackageNotFoundError, version
+"""Install the exact driver wheels from an already verified local release."""
 from pathlib import Path
 import subprocess
 import sys
 
 
-REQUIREMENTS = Path(__file__).with_name("requirements.txt")
-
-
-def sync_dependencies(*, force=False):
-    if sys.prefix == sys.base_prefix:
-        raise RuntimeError("Run with the rpiinky virtual environment's Python")
-    if sys.version_info < (3, 11):
-        raise RuntimeError("rpiinky requires Python 3.11 or newer (Raspberry Pi OS Bookworm or newer)")
-
-    # Older installs use a Git-only updater. On first startup after a pull,
-    # apply the new requirements once. Normal service restarts work offline.
-    stamp = Path(sys.prefix) / ".rpiinky-requirements"
-    digest = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
-    try:
-        if not force and stamp.read_text() == f"{digest} {version('inky')}":
-            return
-    except (FileNotFoundError, PackageNotFoundError):
-        pass
-
-    pip = [sys.executable, "-m", "pip", "--disable-pip-version-check"]
-    subprocess.run([*pip, "install", "--upgrade", "-r", str(REQUIREMENTS)], check=True)
-    subprocess.run([*pip, "check"], check=True)
-    # Check the Linux native extensions before declaring the update successful.
-    subprocess.run(
-        [sys.executable, "-c", "import gpiod, spidev, smbus2, pillow_heif; from inky.auto import auto"],
-        check=True,
-    )
-    installed = version("inky")
-    stamp.write_text(f"{digest} {installed}")
-    print(f"Installed Pimoroni Inky {installed}", flush=True)
+def sync_dependencies(root):
+    root = Path(root)
+    if sys.version_info[:2] not in {(3, 11), (3, 13)}:
+        raise RuntimeError("Use Raspberry Pi OS Bookworm or Trixie with its system Python")
+    subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", str(root / "venv")], check=True)
+    python = str(root / "venv/bin/python")
+    subprocess.run([
+        python, "-I", "-m", "pip", "--isolated", "install", "--no-index", "--only-binary=:all:",
+        "--no-deps", "--ignore-installed", "--require-hashes", "--find-links", str(root / "wheels"),
+        "-r", str(root / "requirements.txt"),
+    ], check=True, timeout=360)
+    subprocess.run([python, "-I", "-c",
+        "import gpiod, gpiodevice, smbus2, spidev, numpy; from gpiod.line import Bias, Direction, Edge, Value; "
+        "from inky.auto import auto; from PIL import Image, ImageOps; "
+        "from importlib.metadata import version; assert version('inky') == '2.7.1'"], check=True, timeout=90)
 
 
 if __name__ == "__main__":
-    sync_dependencies(force=True)
+    sync_dependencies(Path(__file__).resolve().parent)

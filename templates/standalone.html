@@ -1,0 +1,36 @@
+<article>
+  <h2>Change the display</h2>
+  <form id="local">
+    <label>Local control key <input id="key" type="password" autocomplete="off" required></label>
+    <label>Photo <input id="file" name="file" type="file" accept="image/*"></label>
+    <label><input id="portrait" type="checkbox"> Portrait display</label>
+    <div class="actions">
+      <button value="image">Send photo</button>
+      <button value="clear" class="secondary">Clear display</button>
+      <output id="message" aria-live="polite"></output>
+    </div>
+  </form>
+</article>
+<script>
+  document.getElementById('local').onsubmit = async event => {
+    event.preventDefault()
+    const upload = event.submitter.value === 'image'
+    if (upload && !el('file').files.length) { el('message').value = 'Select a photo first.'; return }
+    if (!upload && !confirm('Clear this display?')) return
+    const buttons = document.querySelectorAll('button')
+    buttons.forEach(b => b.disabled = true)
+    el('message').value = 'Refreshing the display…'
+    try {
+      const target = upload ? 'image?portrait=' + el('portrait').checked : 'clear'
+      const response = await fetch('/api/v1/display/' + target, {
+        method:'POST', headers:{'X-Inky-Key':el('key').value},
+        body:upload ? new FormData(el('local')) : undefined
+      })
+      el('message').value = response.ok ? 'Display refreshed.' :
+        ({401:'Check your local key.',400:'Choose a supported photo.',409:'Display busy. Try again shortly.',
+          413:'Choose a smaller file.'})[response.status] || 'Display refresh failed.'
+      await refresh()
+    } catch { el('message').value = 'Connection lost. Check the display.' }
+    finally { buttons.forEach(b => b.disabled = false) }
+  }
+</script>

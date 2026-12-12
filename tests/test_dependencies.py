@@ -1,29 +1,22 @@
-import subprocess
-from unittest.mock import Mock
-
+"""Rehearse release setup without installing anything on the development host."""
+from unittest.mock import patch
 import pytest
-
 import sync_dependencies as sync
 
 
-def test_upgrade_once_then_restart_offline(tmp_path, monkeypatch):
-    requirements = tmp_path / "requirements.txt"
-    requirements.write_text("inky==2.7.1")
-    monkeypatch.setattr(sync, "REQUIREMENTS", requirements)
-    monkeypatch.setattr(sync.sys, "prefix", str(tmp_path))
-    run = Mock()
-    monkeypatch.setattr(subprocess, "run", run)
-    sync.sync_dependencies()
-    assert run.call_count == 3
-    assert run.call_args_list[0].args[0][-4:] == ["install", "--upgrade", "-r", str(requirements)]
-    assert run.call_args_list[1].args[0][-1] == "check"
-    assert "from inky.auto import auto" in run.call_args_list[2].args[0][-1]
-    sync.sync_dependencies()
-    assert run.call_count == 3
-    requirements.write_text("inky==2.7.1\nPillow==13.0.0")
-    run.side_effect = subprocess.CalledProcessError(1, "pip")
-    with pytest.raises(subprocess.CalledProcessError):
-        sync.sync_dependencies()
-    run.side_effect = None
-    sync.sync_dependencies()
-    assert run.call_count == 7
+def test_offline_locked_setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(sync.sys, "version_info", (3, 13))
+    with patch.object(sync.subprocess, "run") as call:
+        sync.sync_dependencies(tmp_path)
+    venv, pip, imports = [c.args[0] for c in call.call_args_list]
+    assert "--system-site-packages" in venv
+    assert {"--no-index", "--only-binary=:all:", "--require-hashes", "--no-deps"} <= set(pip)
+    assert "gpiodevice" in imports[-1] and "inky.auto" in imports[-1]
+    assert "2.7.1" in imports[-1]
+
+
+def test_unsupported_python_rejected_before_provisioning(tmp_path, monkeypatch):
+    monkeypatch.setattr(sync.sys, "version_info", (3, 9))
+    with pytest.raises(RuntimeError, match="Raspberry Pi OS"):
+        sync.sync_dependencies(tmp_path)
+    assert not list(tmp_path.iterdir())

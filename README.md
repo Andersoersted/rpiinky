@@ -2,7 +2,7 @@
 
 This Raspberry Pi app drives Pimoroni Inky displays. The Pi runs [Pimoroni Inky 2.7.1](https://github.com/pimoroni/inky/releases/tag/v2.7.1) in its own Python environment. The [InkyDocker hub](https://github.com/Andersoersted/inkydocker) sends prepared images.
 
-## Update an existing Pi
+## Update a standalone Pi
 
 On each Pi dashboard, select **Update App & Reboot**. The first update from the original installer applies the new dependencies during startup. Keep the Pi online for that step. Later updates install the versions in [requirements.txt](requirements.txt) and check the native imports before rebooting. Normal restarts can run offline.
 
@@ -19,9 +19,7 @@ sudo systemctl restart rpiinky
 
 ## New installation
 
-For a hub-managed Pi, open **Displays → New Pi Setup** in InkyDocker. The [installer](https://github.com/Andersoersted/inky-node) checks out the tested Pi revision and verifies the driver. It installs the required packages without a full distribution upgrade and handles the reboot after configuration.
-
-If configured, the Pi registers on startup and every five minutes. It imports `inky-node.env` from the boot partition once, stores it at `/etc/inky-node/config.env` with mode 600, and removes the boot copy. Use a hub URL that accepts the pairing token and can reach the Pi on port 80. If a separate web login blocks registration, add the Pi by its LAN address. Keep setup files private.
+For a hub-managed display, follow the [illustrated setup guide](https://github.com/Andersoersted/inkydocker/blob/main/docs/PI_SETUP.md). Use Raspberry Pi Imager to configure Wi-Fi and SSH, power on the Pi and choose **Displays → Add Display** in InkyDocker. The [installer](https://github.com/Andersoersted/inky-node) checks out the tested Pi revision and verifies the driver before reboot.
 
 ### Standalone install
 

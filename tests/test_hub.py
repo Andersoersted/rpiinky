@@ -73,3 +73,17 @@ def test_failed_show_is_retried_and_never_acknowledged(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         hub.check_in({"INKY_PAIRING_TOKEN": "dev_1"}, {}, Mock(side_effect=RuntimeError()))
     assert not (tmp_path / ".last-frame").exists()
+
+
+def test_reinstall_proves_old_key_and_new_invitation(tmp_path, monkeypatch):
+    import pi_update
+    monkeypatch.setattr(pi_update, "APP", tmp_path)
+    monkeypatch.setattr(hub, "CONFIG", tmp_path / "config.env")
+    hub.CONFIG.write_text("INKY_PAIRING_TOKEN=pair_new\n")
+    monkeypatch.setattr(hub, "_key", lambda: "dev_original")
+    exchange = Mock(side_effect=[(409, {}), (200, {})])
+    monkeypatch.setattr(hub, "_exchange", exchange)
+    hub.check_in({"INKY_PAIRING_TOKEN": "pair_new"}, {}, Mock())
+    assert exchange.call_args.args[1] == "dev_original"
+    assert exchange.call_args.args[2]["resume"] == "pair_new"
+    assert "dev_original" in hub.CONFIG.read_text()

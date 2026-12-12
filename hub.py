@@ -115,7 +115,10 @@ def check_in(config, info, show):
         payload["failed_revision"] = pi_update.FAILURE.read_text().strip()
     status, reply = _exchange(config, token, payload)
     # A connection loss after a successful exchange must not strand the Pi.
-    if status == 401 and token.startswith("pair_"):
+    if status in (401, 409) and token.startswith("pair_"):
+        if status == 409:
+            # A reinstall must prove possession of both the old key and the new invitation.
+            payload["resume"] = token
         status, reply = _exchange(config, key, payload)
     if status != 200:
         raise ValueError(f"Hub returned HTTP {status}")

@@ -96,7 +96,14 @@ async fn preview(State(agent): State<Shared>) -> Response {
     match agent.store.preview() {
         Some(bytes) => (
             [
-                ("Content-Type", "image/jpeg"),
+                (
+                    "Content-Type",
+                    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                        "image/png"
+                    } else {
+                        "image/jpeg"
+                    },
+                ),
                 ("Cache-Control", "private, no-store"),
             ],
             bytes,

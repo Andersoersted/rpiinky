@@ -18,6 +18,8 @@ pub struct Panel {
     pub model: String,
     pub resolution: [u32; 2],
     pub inky_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed_format: Option<String>,
     controller: String,
     colour: String,
     rotation: i32,

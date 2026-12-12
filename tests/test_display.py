@@ -128,3 +128,47 @@ def test_driver_failure_stops_worker():
 def test_bad_before_probe_rejected(data):
     with pytest.raises((ValueError, KeyError)):
         worker.serve(MagicMock(), MagicMock(), BytesIO(data), BytesIO())
+
+
+def indexed_frame(index=1, palette=worker.INKS, size=(800, 480), **kwargs):
+    frame = Image.new("P", size, index)
+    frame.putpalette(palette)
+    buf = BytesIO()
+    frame.save(buf, format="PNG", bits=4, **kwargs)
+    return buf.getvalue()
+
+
+def test_indexed_display_sends_exact_indices_without_quantizing(eeprom, monkeypatch):
+    board = eeprom.EPDType(800, 480, 5, 1, 20)
+    monkeypatch.setattr(eeprom, "read_eeprom", lambda **kw: board)
+    display = worker.init_display()
+    panel = worker.panel_info(display)
+    assert panel["indexed_format"] == worker.INDEXED_FORMAT
+    assert display._palette_blend(0.5)[:21] == worker.INKS
+    frame = Image.new("P", (800, 480))
+    frame.putpalette(worker.INKS)
+    for i in range(7):
+        frame.paste(i, (100*i, 0, 100*(i+1), 480))
+    buf = BytesIO()
+    frame.save(buf, format="PNG", bits=4)
+    incoming = BytesIO(msg("probe") + msg("show", buf.getvalue()))
+    out = BytesIO()
+    with patch.object(display, "show") as show, patch.object(Image.Image, "quantize", side_effect=AssertionError):
+        worker.serve(lambda: panel, lambda img: worker.refresh(display, img), incoming, out)
+        show.assert_called_once()
+    assert display.buf.tobytes() == frame.tobytes()
+    # A Spectra display can have the same size, but has a different palette.
+    monkeypatch.setattr(eeprom, "read_eeprom", lambda **kw: eeprom.EPDType(800, 480, 6, 1, 22))
+    assert worker.panel_info(worker.init_display())["indexed_format"] is None
+
+
+def test_indexed_validation_preserves_jpeg_support():
+    resolution = (800, 480)
+    for bad in (indexed_frame(7), indexed_frame(15), indexed_frame(palette=[0]*21),
+                indexed_frame(size=(480, 800)), indexed_frame(transparency=1), image(fmt="PNG")):
+        with pytest.raises(ValueError):
+            worker.prepare(bad, resolution, "show", False, worker.INDEXED_FORMAT)
+    with pytest.raises(OSError):
+        worker.prepare(indexed_frame(), resolution, "show", False)
+    assert worker.prepare(image(), resolution, "show", False, worker.INDEXED_FORMAT)[0].mode == "RGB"
+    assert worker.prepare(indexed_frame(), resolution, "upload", False, worker.INDEXED_FORMAT)[0].mode == "RGB"

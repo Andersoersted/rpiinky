@@ -231,3 +231,31 @@ def test_disconnect_mid_refresh_reconciles_before_next_offer(tmp_path):
                 assert await ws.receive_json(timeout=3) == {"type": "result", "id": "unsafe", "status": "error"}
                 assert not (tmp_path / "maintenance.request").exists()
     asyncio.run(run())
+
+
+def test_indexed_frame_preview_restart_and_format_switch(tmp_path):
+    from display_worker import INDEXED_FORMAT
+    from test_display import indexed_frame
+
+    async def run():
+        data = indexed_frame(5)
+        async with gateway(tmp_path) as (config, stream):
+            config["INKY_FAKE_INDEXED"] = "1"
+            async with agent(tmp_path, **config) as client, stream(None) as ws:
+                info = await (await client.get("/api/v1/info")).json()
+                assert info["indexed_format"] == INDEXED_FORMAT
+                assert (await send(ws, offer("one", data), data))["type"] == "ack"
+                preview = await client.get("/api/v1/preview")
+                assert preview.content_type == "image/png" and await preview.read() == data
+                assert (tmp_path / "calls").read_text().strip() == digest(bytes([5]) * 800 * 480)
+            async with agent(tmp_path, **config) as client, stream("one") as ws:
+                assert await (await client.get("/api/v1/preview")).read() == data
+                await ws.send_json(offer("two", data))
+                assert (await ws.receive_json(timeout=3))["matched"] is True
+                bad = indexed_frame(7)
+                assert (await send(ws, offer("bad", bad), bad))["type"] == "failed"
+                assert await (await client.get("/api/v1/preview")).read() == data
+                assert (await send(ws, offer("three", photo()), photo()))["type"] == "ack"
+                assert not list(tmp_path.glob("frame-*.png"))
+                assert len(list(tmp_path.glob("frame-*.jpg"))) == 1
+    asyncio.run(run())

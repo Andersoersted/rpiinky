@@ -1,5 +1,5 @@
 //! Shared device v1 WebSocket messages. Binary messages are a single prepared
-//! JPEG, sent only in response to Need for the outstanding Offer.
+//! JPEG or negotiated indexed PNG, only in response to Need for an Offer.
 use serde::{Deserialize, Serialize};
 
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -23,6 +23,8 @@ pub struct DeviceInfo {
     pub version: String,
     pub revision: String,
     pub inky_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed_format: Option<String>,
     pub os: String,
     pub metrics: Metrics,
     pub address: String,

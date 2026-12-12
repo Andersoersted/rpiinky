@@ -1,6 +1,8 @@
 # rpiinky
 
-The Pi runs a Rust agent and one supervised Python process for the Pimoroni Inky driver. The agent connects out to InkyDocker, serves a read-only status page on port 80, and saves the last confirmed JPEG and delivery receipt under `/var/lib/rpiinky`. The hub sends finished frames. A scheduled repeat with the same digest and display profile can finish without transferring the JPEG or refreshing the panel.
+The Pi runs a Rust agent and one supervised Python process for the Pimoroni Inky driver. The agent connects out to InkyDocker, serves a read-only status page on port 80, and saves the last confirmed frame and delivery receipt under `/var/lib/rpiinky`. A scheduled repeat with the same digest and display profile can finish without transferring the frame or refreshing the panel.
+
+The 800 × 480 AC073TC1A advertises `ac073tc1a-png-v1` to the hub. Its worker accepts prepared seven-colour PNGs and writes their verified ink indices directly to the Pimoroni framebuffer. Other panels and older hubs use native-size JPEGs. Both formats are available from the preview endpoint after a successful refresh. Standalone uploads still use local image processing.
 
 ## Fresh install
 

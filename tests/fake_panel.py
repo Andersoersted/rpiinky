@@ -7,7 +7,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from display_worker import serve
+from display_worker import INDEXED_FORMAT, serve
 
 
 def probe():
@@ -15,7 +15,8 @@ def probe():
         with open(Path(log).with_name("probes"), "a") as out:
             print(os.getpid(), file=out)
     size = os.environ.get("INKY_FAKE_SIZE", "800x480")
-    return {"model": "Simulated Inky", "controller": "fake", "colour": "six",
+    return {"indexed_format": INDEXED_FORMAT if os.environ.get("INKY_FAKE_INDEXED") == "1" else None,
+            "model": "Simulated Inky", "controller": "fake", "colour": "six",
             "rotation": 0, "resolution": [int(i) for i in size.split("x")], "inky_version": "2.7.1"}
 
 

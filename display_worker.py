@@ -15,6 +15,11 @@ logger = logging.getLogger("display")
 MAX_HEADER = 4096
 MAX_UPLOAD = 16 * 1024 * 1024
 MAX_JPEG = 8 * 1024 * 1024
+INDEXED_FORMAT = "ac073tc1a-png-v1"
+# Fixed RGB preview colours in the controller's index order. 7 is CLEAN,
+# never a transferable ink. See the hub's photo renderer for the same table.
+INKS = [0, 0, 0, 236, 248, 255, 1, 189, 38, 13, 23, 226,
+        250, 40, 17, 255, 255, 34, 247, 130, 22]
 
 
 def init_display():
@@ -49,6 +54,12 @@ def driver_image(display, image):
     from inky.inky import Inky
     from inky.inky_ssd1608 import Inky as InkySSD1608
 
+    if image.mode == "P":
+        # Only a validated managed frame can arrive indexed. The driver
+        # copies these exact indices without its internal RGB conversion.
+        if not isinstance(display, Inky_Impressions_7):
+            raise ValueError("Incompatible indexed frame")
+        return image
     palette = Image.new("P", (1, 1))
     if isinstance(display, (Inky7Colour, Inky_Impressions_7)):
         # Use the vendor's default saturation and colour order.
@@ -63,18 +74,21 @@ def driver_image(display, image):
 
 def panel_info(display):
     eeprom = getattr(display, "eeprom", None)
+    controller = display.__class__.__module__
     return {
         "model": (eeprom.get_variant() if eeprom else None) or display.__class__.__module__,
         "resolution": [int(display.width), int(display.height)],
         "inky_version": version("inky"),
-        "controller": display.__class__.__module__,
+        "controller": controller,
+        "indexed_format": INDEXED_FORMAT if controller == "inky.inky_ac073tc1a"
+        and (display.width, display.height) == (800, 480) else None,
         "colour": str(getattr(display, "colour", "")),
         "rotation": int(getattr(display, "rotation", 0)),
     }
 
 
-def prepare(data, resolution, operation, portrait):
-    """Managed JPEGs are already rotated. Local uploads need orientation and fit."""
+def prepare(data, resolution, operation, portrait, indexed_format=None):
+    """Managed frames are already rotated. Local uploads need orientation and fit."""
     if operation == "clear":
         image = Image.new("RGB", resolution, "white")
     else:
@@ -85,10 +99,19 @@ def prepare(data, resolution, operation, portrait):
                 pass  # HEIF is optional on smaller boards.
             else:
                 register_heif_opener()
-        with Image.open(BytesIO(data), formats=["JPEG"] if operation == "show" else None) as raw:
+        formats = ["JPEG"]
+        if indexed_format == INDEXED_FORMAT and resolution == (800, 480):
+            formats.append("PNG")
+        with Image.open(BytesIO(data), formats=formats if operation == "show" else None) as raw:
             if operation == "show":
                 if raw.size != resolution:
                     raise ValueError("Unexpected frame dimensions")
+                if raw.format == "PNG":
+                    if (raw.mode != "P" or getattr(raw, "is_animated", False)
+                            or "transparency" in raw.info or raw.getpalette()[:21] != INKS
+                            or raw.getextrema()[1] > 6):
+                        raise ValueError("Invalid seven-colour frame")
+                    return raw.copy(), b""
                 return raw.convert("RGB"), b""
             if raw.width * raw.height > 25_000_000:
                 raise ValueError("Upload dimensions exceed the local limit")
@@ -146,8 +169,9 @@ def serve(probe, show, incoming, outgoing):
         if len(data) != size:
             raise EOFError("Incomplete image")
         try:
-            image, preview = prepare(data, tuple(panel["resolution"]), op, request.get("portrait", False))
-        except (OSError, ValueError, Image.DecompressionBombError):
+            image, preview = prepare(data, tuple(panel["resolution"]), op, request.get("portrait", False),
+                                     panel.get("indexed_format"))
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
             respond(outgoing, {"ok": False, "error": "invalid_image"})
             continue
         # The supervisor discards this process and probes again after a driver failure.

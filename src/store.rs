@@ -35,6 +35,8 @@ pub struct Store(pub PathBuf);
 pub struct Receipt {
     pub id: String,
     pub sha256: String,
+    #[serde(default)]
+    pub png: bool,
     pub panel: String,
     pub profile: String,
     pub shown_at: u64,
@@ -71,8 +73,9 @@ impl Store {
         Ok(())
     }
 
-    fn jpeg(&self, receipt: &Receipt) -> PathBuf {
-        self.path(&format!("frame-{}.jpg", receipt.sha256))
+    fn frame_name(receipt: &Receipt) -> String {
+        let ext = if receipt.png { "png" } else { "jpg" };
+        format!("frame-{}.{ext}", receipt.sha256)
     }
 
     pub fn current(&self) -> Option<Receipt> {
@@ -82,7 +85,7 @@ impl Store {
 
     pub fn preview(&self) -> Option<Vec<u8>> {
         let r = self.current()?;
-        let data = fs::read(self.jpeg(&r)).ok()?;
+        let data = fs::read(self.path(&Self::frame_name(&r))).ok()?;
         (digest(&data) == r.sha256).then_some(data)
     }
 
@@ -91,16 +94,17 @@ impl Store {
             return None;
         }
         let r = self.current()?;
-        (r.panel == panel && digest(&fs::read(self.jpeg(&r)).ok()?) == r.sha256).then_some(r)
+        (r.panel == panel && digest(&fs::read(self.path(&Self::frame_name(&r))).ok()?) == r.sha256)
+            .then_some(r)
     }
 
-    pub fn commit(&self, r: &Receipt, jpeg: Option<&[u8]>) -> Result<()> {
+    pub fn commit(&self, r: &Receipt, frame: Option<&[u8]>) -> Result<()> {
         ensure!(
             valid_id(&r.id) && valid_digest(&r.sha256),
             "Invalid receipt"
         );
-        if let Some(data) = jpeg {
-            self.write(&format!("frame-{}.jpg", r.sha256), data)?;
+        if let Some(data) = frame {
+            self.write(&Self::frame_name(r), data)?;
         }
         self.write("current.json", &serde_json::to_vec(r)?)?;
         self.remove("refreshing")?;
@@ -108,9 +112,9 @@ impl Store {
         Ok(())
     }
 
-    // Also remove orphaned JPEGs left by power loss between rename operations.
+    // Also remove orphaned frames left by power loss between rename operations.
     pub fn cleanup(&self) {
-        let keep = self.current().map(|r| self.jpeg(&r));
+        let keep = self.current().map(|r| self.path(&Self::frame_name(&r)));
         if let Ok(files) = fs::read_dir(&self.0) {
             for entry in files.flatten() {
                 let path = entry.path();
@@ -126,7 +130,7 @@ fn is_preview(p: &Path) -> bool {
     p.file_name()
         .and_then(|s| s.to_str())
         .and_then(|s| s.strip_prefix("frame-"))
-        .and_then(|s| s.strip_suffix(".jpg"))
+        .and_then(|s| s.strip_suffix(".jpg").or_else(|| s.strip_suffix(".png")))
         .is_some_and(valid_digest)
 }
 
@@ -148,6 +152,7 @@ mod tests {
         let r = Receipt {
             id: "one".into(),
             sha256: digest(b"a"),
+            png: false,
             panel: "p".into(),
             profile: "v1".into(),
             shown_at: now(),
@@ -160,7 +165,7 @@ mod tests {
         assert_eq!(db.preview().unwrap(), b"a");
         assert!(db.confirmed("p").is_none());
         db.commit(&r, Some(b"a")).unwrap();
-        fs::write(db.jpeg(&r), b"bad").unwrap();
+        fs::write(db.path(&Store::frame_name(&r)), b"bad").unwrap();
         assert!(db.confirmed("p").is_none());
         assert!(db.preview().is_none());
     }

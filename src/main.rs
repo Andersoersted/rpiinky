@@ -74,20 +74,21 @@ impl Agent {
             frame.id,
             start.elapsed().as_millis()
         );
-        let jpeg = if frame.op == "show" {
+        let preview = if frame.op == "show" {
             frame.bytes
         } else {
             Bytes::from(converted)
         };
         let receipt = Receipt {
             id: frame.id,
-            sha256: digest(&jpeg),
+            sha256: digest(&preview),
+            png: preview.starts_with(b"\x89PNG\r\n\x1a\n"),
             panel: self.panel.fingerprint(),
             profile: frame.profile,
             shown_at: now(),
             matched: false,
         };
-        self.store.commit(&receipt, Some(&jpeg))?;
+        self.store.commit(&receipt, Some(&preview))?;
         eprintln!(
             "delivery={} event=durable elapsed_ms={}",
             receipt.id,
@@ -122,6 +123,7 @@ fn read_info(panel: &Panel) -> DeviceInfo {
         version: format!("rpiinky {}", env!("CARGO_PKG_VERSION")),
         revision: setting("INKY_REVISION", env!("CARGO_PKG_VERSION")),
         inky_version: panel.inky_version.clone(),
+        indexed_format: panel.indexed_format.clone(),
         os: os.trim_matches('"').into(),
         address: String::new(),
         metrics: Default::default(),

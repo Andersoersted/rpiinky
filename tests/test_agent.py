@@ -64,7 +64,8 @@ def test_managed_without_config_stays_read_only(tmp_path):
     async def run():
         async with agent(tmp_path) as client:
             assert (await (await client.get("/health")).json())["resolution"] == [800, 480]
-            assert (await (await client.get("/api/v1/info")).json())["managed"]
+            info = await (await client.get("/api/v1/info")).json()
+            assert info["managed"] and "hub_url" not in info
             assert "Send photo" not in await (await client.get("/")).text()
             assert (await client.get("/api/v1/preview")).status == 404
             for path in ("/api/v1/display/image", "/api/v1/display/clear", "/backup", "/update"):
@@ -79,6 +80,7 @@ def test_standalone_worker_lifecycle_and_exclusion(tmp_path, lifetime):
                          INKY_FAKE_DELAY="0.15", INKY_HUB_URL="http://127.0.0.1:1",
                          INKY_PAIRING_TOKEN=PAIR) as client:
             assert "Send photo" in await (await client.get("/")).text()
+            assert "hub_url" not in await (await client.get("/api/v1/info")).json()
             assert not (tmp_path / "device.key").exists()
             assert (await client.post("/api/v1/display/clear")).status == 401
             headers = {"X-Inky-Key": LOCAL_KEY}
@@ -92,10 +94,12 @@ def test_standalone_worker_lifecycle_and_exclusion(tmp_path, lifetime):
                 await asyncio.sleep(.01)
             assert (await client.post("/api/v1/display/clear", headers=headers)).status == 409
             assert (await request).status == 200
+            assert (await (await client.get("/api/v1/info")).json())["status"]["orientation"] == "portrait"
             assert Image.open(BytesIO(await (await client.get("/api/v1/preview")).read())).size == (800,480)
             if lifetime == "idle":
                 await asyncio.sleep(2.2)
             assert (await client.post("/api/v1/display/clear", headers=headers)).status == 200
+            assert (await (await client.get("/api/v1/info")).json())["status"]["orientation"] == "landscape"
             assert len((tmp_path / "calls").read_text().splitlines()) == 2
             assert len(list(tmp_path.glob("frame-*.jpg"))) == 1
             assert len((tmp_path / "probes").read_text().splitlines()) == {"warm": 1, "idle": 2, "on-demand": 3}[lifetime]
@@ -162,6 +166,9 @@ def test_durable_receipts_bypass_pixels_on_restart(tmp_path):
         data = photo()
         async with gateway(tmp_path) as (config, stream):
             async with agent(tmp_path, **config) as client, stream(None) as ws:
+                info = await (await client.get("/api/v1/info")).json()
+                assert info["hub_url"] == config["INKY_HUB_URL"] + "/"
+                assert PAIR not in json.dumps(info)
                 result = await send(ws, offer("one", data, True), data)
                 assert result == {"type": "ack", "sha256": digest(data), "matched": False, "id": "one"}
                 preview = await client.get("/api/v1/preview")

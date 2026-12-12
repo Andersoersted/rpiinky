@@ -6,71 +6,172 @@
   <meta name="referrer" content="no-referrer">
   <title>Inky display</title>
   <style>
-    *{box-sizing:border-box}
-    body{margin:0;background:#f6f6f3;color:#242821;font:15px/1.5 system-ui,sans-serif}
-    main{max-width:980px;margin:auto;padding:clamp(16px,4vw,48px)}
-    header,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-    h1{font-size:clamp(23px,4vw,34px);letter-spacing:-.04em;margin:0}h2{font-size:16px;margin:0 0 10px}
-    article{border-radius:18px;border:1px solid #deded7;background:white;padding:20px;margin-top:20px}
-    img{max-width:100%;max-height:58vh;object-fit:contain;display:block;margin:auto;border-radius:6px}
-    [hidden]{display:none}
-    section{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 16px}
-    .row{padding:7px 0;border-top:1px solid #f0f0eb}span,footer{font-size:13px;color:#666b61}b{font-weight:550;overflow-wrap:anywhere}
-    #connection{color:#985600;background:#fff2cf;padding:6px 12px;border-radius:16px}
-    #connection.ok{color:#096746;background:#dcf6e8}
-    footer{margin-top:22px}
-    button{border:0;background:#242821;color:white;padding:10px 16px;border-radius:10px;font:inherit;cursor:pointer}
-    button:disabled{opacity:.55}button.secondary{color:#242821;background:#eeefeb}
-    label{display:block;margin:12px 0}input{font:inherit;max-width:100%}input[type=password]{border:1px solid #bbb;padding:8px;border-radius:8px}
-    .actions{justify-content:flex-start;margin-top:16px}
+    :root {
+      color-scheme: light dark;
+      --page: #f2f6fb; --surface: #fff; --edge: #dce4ef; --wall: #dbe7f2;
+      --ink: #172742; --muted: #56667d; --action: #235bb9; --on-action: white;
+      --ok: #177451; --warning: #925a06;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #191e27; --surface: #232b38; --edge: #394356; --wall: #303e53;
+        --ink: #f1f5ff; --muted: #b0bed0; --action: #94b1df; --on-action: #15171a;
+        --ok: #87ddb2; --warning: #ffd383;
+      }
+    }
+    * { box-sizing: border-box }
+    [hidden] { display: none !important }
+    body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 system-ui,sans-serif; letter-spacing: -.012em }
+    header { background: var(--surface); border-bottom: 1px solid var(--edge) }
+    main, nav { max-width: 1080px; margin: auto; padding: 0 clamp(12px,3vw,32px) }
+    nav, .title, .row, .actions, figcaption, .reading, .brand {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    }
+    nav { min-height: 68px; padding-block: 10px }
+    .brand { font-weight: 700; font-size: 21px; letter-spacing: -.05em; gap: 11px }
+    .logo { position: relative; width: 33px; height: 31px }
+    .logo i {
+      position: absolute; width: 25px; height: 20px; bottom: 2px; right: 0; border-radius: 4px;
+      background: var(--action); box-shadow: 0 0 0 1.5px var(--surface);
+    }
+    .logo i:first-child { bottom: 9px; right: 7px; transform: rotate(-12deg); background: #197c76 }
+    .logo i:nth-child(2) { bottom: 6px; right: 4px; transform: rotate(-5deg); background: #f7bb41 }
+    .logo i:last-child::before, .logo i:last-child::after { content: ""; position: absolute; background: var(--on-action) }
+    .logo i:last-child::before { top: 5px; left: 5px; width: 5px; height: 5px; border-radius: 50% }
+    .logo i:last-child::after { inset: auto 3px 4px; height: 7px; clip-path: polygon(0 100%,30% 40%,48% 72%,72% 5%,100% 100%) }
+    .title { margin: 24px 0 16px; justify-content: flex-start; gap: 8px 18px }
+    h1 { margin: 0; font-size: clamp(22px,3vw,28px); letter-spacing: -.04em; overflow-wrap: anywhere }
+    h2 { font-size: 16px; margin: 0 0 10px; letter-spacing: -.025em }
+    #connection { font-size: 13px; color: var(--warning) }
+    #connection::before { content: ""; display: inline-block; vertical-align: 2px; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px }
+    #connection.ok { color: var(--ok) }
+    .overview, .details { display: grid; gap: 16px; min-width: 0 }
+    .overview { grid-template-columns: minmax(0, 1.55fr) minmax(290px, 1fr) }
+    article, figure { min-width: 0; margin: 0; border-radius: 12px; border: 1px solid var(--edge); background: var(--surface) }
+    figure { overflow: hidden; display: grid; grid-template-rows: 1fr auto }
+    .wall { display: grid; place-items: center; background: linear-gradient(125deg,#ffffff22,transparent 58%,#2532410c),var(--wall); padding: 9% 8%; min-height: 180px }
+    .frame {
+      width: 100%; padding: 2%; background: linear-gradient(120deg,#354255,#1b2533 27%,#303845 87%,#1f2835);
+      box-shadow: inset 1px 1px 1px #768191,0 2px 2px #0f17358a,2px 6px 10px #16233430,4px 14px 24px #17203330;
+    }
+    .mat { background: #fffcf4; padding: 5%; box-shadow: inset 1px 2px 4px #23190940 }
+    .screen { position: relative; aspect-ratio: var(--aspect,5/3); overflow: hidden }
+    img { display: block; width: 100%; height: 100%; object-fit: contain; position: absolute; inset: 0 }
+    .portrait { max-width: min(80%, 36vh) }
+    .portrait img {
+      width: calc(100% / var(--aspect)); height: calc(100% * var(--aspect));
+      top: 50%; left: 50%; transform: translate(-50%,-50%) rotate(-90deg);
+    }
+    figcaption { padding: 14px 18px }
+    article { padding: 18px }
+    .row { padding: 10px 0; border-top: 1px solid var(--edge) }
+    .row:last-child { padding-bottom: 0 }
+    .row > span, footer, time, #waiting { font-size: 13px; color: var(--muted) }
+    b { font-weight: 580; overflow-wrap: anywhere }
+    .reading { font-variant-numeric: tabular-nums }
+    progress { appearance: none; border: 0; background: var(--edge); border-radius: 6px; overflow: hidden; width: clamp(64px,9vw,100px); height: 6px }
+    progress::-webkit-progress-bar { background: var(--edge) }
+    progress::-webkit-progress-value { background: var(--action) }
+    progress::-moz-progress-bar { background: var(--action) }
+    footer, #controls { margin: 18px 0 28px }
+    button, a { appearance: none; border: 0; background: var(--action); color: var(--on-action); padding: 11px 15px; border-radius: 9px; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none }
+    button:disabled { opacity: .6 }
+    button.secondary { color: var(--ink); background: var(--page); border: 1px solid var(--edge) }
+    label { display: block; margin: 12px 0 }
+    input { font: inherit; max-width: 100%; accent-color: var(--action) }
+    input[type=password] { background: var(--surface); border: 1px solid var(--edge); padding: 9px; border-radius: 8px }
+    .actions { justify-content: flex-start; margin-top: 16px }
+    @media (max-width: 720px) {
+      .overview { grid-template-columns: minmax(0,1fr) }
+      .title { margin-top: 14px }
+      .wall { padding: 7% 10% }
+      .brand { font-size: 19px }
+      a { font-size: 13px; padding-inline: 10px }
+    }
   </style>
 </head>
-<body><main>
-  <header><h1 id="hostname">Inky display</h1><b id="connection">Connecting…</b></header>
-  <article>
-    <h2>Last confirmed image</h2>
-    <img hidden id="preview" alt="Last image shown on the display">
-    <span id="waiting">Waiting for the first image…</span>
-  </article>
+<body>
+<header>
+  <nav>
+    <div class="brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>Inky</div>
+    <a hidden id="hub" rel="noreferrer">Open InkyDocker ↗</a>
+  </nav>
+</header>
+<main>
+  <div class="title"><h1 id="hostname">Inky display</h1><b role="status" id="connection">Connecting…</b></div>
+  <div class="overview">
+    <figure>
+      <div class="wall">
+        <div id="frame" class="frame" hidden>
+          <div class="mat"><div class="screen"><img id="preview" alt="Last image shown on the display"></div></div>
+        </div>
+        <span id="waiting">Waiting for the first image…</span>
+      </div>
+      <figcaption><b>Last confirmed image</b><time id="last">Pending</time></figcaption>
+    </figure>
+    <section class="details">
+      <article>
+        <h2>Display</h2>
+        <div class="row"><span>Model</span><b id="model"></b></div>
+        <div class="row"><span>Resolution</span><b id="resolution"></b></div>
+        <div class="row"><span>Pimoroni Inky</span><b id="inky_version"></b></div>
+        <div class="row"><span id="contact-label">Last contact</span><b id="contact">Pending</b></div>
+      </article>
+      <article>
+        <h2>Raspberry Pi</h2>
+        <div class="row"><span>Software</span><b id="revision"></b></div>
+        <div class="row"><span>CPU</span><b class="reading"><progress max="100" aria-label="CPU" id="cpu-meter" hidden></progress><span id="cpu">…</span></b></div>
+        <div class="row"><span>Memory</span><b class="reading"><progress max="100" aria-label="Memory" id="memory-meter" hidden></progress><span id="memory">…</span></b></div>
+        <div class="row"><span>Storage</span><b class="reading"><progress max="100" aria-label="Storage" id="disk-meter" hidden></progress><span id="disk">…</span></b></div>
+      </article>
+    </section>
+  </div>
   <!--LOCAL_CONTROLS-->
-  <section>
-    <article>
-      <h2>Display</h2>
-      <div class="row"><span>Model</span><b id="model"></b></div>
-      <div class="row"><span>Resolution</span><b id="resolution"></b></div>
-      <div class="row"><span>Pimoroni Inky</span><b id="inky_version"></b></div>
-      <div class="row"><span>Last refresh</span><b id="last">Pending</b></div>
-    </article>
-    <article>
-      <h2>Raspberry Pi</h2>
-      <div class="row"><span>Software</span><b id="revision"></b></div>
-      <div class="row"><span>CPU</span><b id="cpu">…</b></div>
-      <div class="row"><span>Memory</span><b id="memory">…</b></div>
-      <div class="row"><span>Storage</span><b id="disk">…</b></div>
-    </article>
-  </section>
   <footer id="managed" hidden>Manage photos and schedules in InkyDocker.</footer>
 </main>
 <script>
   const el = id => document.getElementById(id)
+  const timestamp = seconds => seconds ? new Date(seconds * 1000).toLocaleString() : 'Pending'
   let current
   async function refresh() {
     if (document.hidden) return
     try {
-      const info = await (await fetch('/api/v1/info', {cache:'no-store'})).json()
+      const response = await fetch('/api/v1/info', {cache:'no-store'})
+      if (!response.ok) throw new Error('Status unavailable')
+      const info = await response.json()
       const online = !info.managed || info.status.connected
       el('connection').className = online ? 'ok' : ''
       el('connection').textContent = !info.managed ? 'Standalone' : online ? 'Connected to hub' : 'Waiting for hub'
       el('managed').hidden = !info.managed
+      el('hub').hidden = !info.managed || !info.hub_url
+      if (!el('hub').hidden) el('hub').href = info.hub_url
       for (const key of ['hostname','model','inky_version']) el(key).textContent = info[key]
-      for (const key of ['cpu','memory','disk']) el(key).textContent = info.metrics[key] + '%'
-      el('revision').textContent = info.version + ' · ' + info.revision.slice(0,8)
+      for (const key of ['cpu','memory','disk']) {
+        el(key).textContent = Number(info.metrics[key].toFixed(1)) + '%'
+        const meter = el(key + '-meter')
+        meter.value = info.metrics[key]
+        meter.hidden = false
+      }
+      el('revision').textContent = info.version.endsWith(' ' + info.revision)
+        ? info.version : info.version + ' · ' + info.revision.slice(0,8)
       el('resolution').textContent = info.resolution.join(' × ')
-      if (info.shown_at) el('last').textContent = new Date(info.shown_at * 1000).toLocaleString()
+      el('contact-label').textContent = info.managed ? 'Last contact' : 'Control'
+      el('contact').textContent = info.managed ? timestamp(info.status.last_contact) : 'Local'
+      el('last').textContent = timestamp(info.shown_at)
+      const portrait = info.status.orientation === 'portrait'
+      const [width,height] = info.resolution
+      el('frame').style.setProperty('--aspect', portrait ? height / width : width / height)
+      el('frame').classList.toggle('portrait', portrait)
       if (info.preview && info.preview !== current) {
         const image = el('preview')
-        image.onload = () => {current = info.preview; image.hidden = false; el('waiting').hidden = true}
-        image.src = '/api/v1/preview?v=' + info.preview
+        image.onload = () => {current = info.preview; el('frame').hidden = false; el('waiting').hidden = true}
+        image.onerror = () => {
+          current = undefined
+          el('frame').hidden = true
+          el('waiting').hidden = false
+          el('waiting').textContent = 'Preview unavailable. Retrying…'
+        }
+        image.src = '/api/v1/preview?v=' + encodeURIComponent(info.preview)
       }
     } catch { el('connection').className = ''; el('connection').textContent = 'Reconnecting…' }
   }

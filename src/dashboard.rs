@@ -69,8 +69,23 @@ async fn health(State(agent): State<Shared>) -> impl IntoResponse {
 async fn info(State(agent): State<Shared>) -> Json<Value> {
     let mut data = serde_json::to_value(agent.info()).unwrap();
     data["managed"] = json!(matches!(agent.mode, Mode::Managed));
+    if matches!(agent.mode, Mode::Managed) {
+        // Keep reverse proxy prefixes. The agent's URL validator rejects
+        // credentials, queries and fragments. Never include the pairing key.
+        if let Ok(url) = crate::hub::configured_url() {
+            data["hub_url"] = json!(url.as_str());
+        }
+    }
     data["status"] = json!(*agent.status.lock().unwrap());
     if let Some(receipt) = agent.store.current() {
+        if matches!(agent.mode, Mode::Standalone(_)) {
+            // Standalone panels have no hub to report the orientation after a restart.
+            data["status"]["orientation"] = json!(if receipt.profile == "local-portrait" {
+                "portrait"
+            } else {
+                "landscape"
+            });
+        }
         data["preview"] = json!(receipt.sha256);
         data["shown_at"] = json!(receipt.shown_at);
     }
@@ -157,7 +172,7 @@ async fn show(
 ) -> Result<Json<Value>, StatusCode> {
     let frame = Frame {
         id: random_key().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        profile: "local".into(),
+        profile: if portrait { "local-portrait" } else { "local" }.into(),
         op,
         bytes,
         portrait,

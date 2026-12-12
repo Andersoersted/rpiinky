@@ -19,6 +19,8 @@ For standalone operation use the standalone command from the dashboard's authent
 
 ## Development
 
+Build the display app for both `armhf` (32-bit Pi OS, including ARMv6) and `arm64` (64-bit Pi OS). The separate InkyDocker hub targets x86-64 (`linux/amd64`) only. Its single Docker image distributes both signed Pi packages.
+
 Use Rust with Cargo and a Python virtual environment. From this checkout run
 
 ```sh
